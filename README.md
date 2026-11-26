@@ -182,13 +182,31 @@ python -m starlight_runner
    (e.g. `*.out`, `NGC*_r_*.out`; optionally in subfolders) in a directory, like the PyLight loop:
    one CSV with all the fits (one row per spectrum, same columns as *Export Table*) and one figure per
    fit (`<name>_fit.png/pdf/svg`, same as *Export Plots*) in a directory you choose. It uses the
-   PyLight configuration of the Configuration Editor (it can be opened from the window) and the
-   galaxy distance given there (V4 files). Files that are not STARLIGHT outputs are skipped and listed
-   in the log. From Python:
+   PyLight configuration of the Configuration Editor (it can be opened from the window). Files that
+   are not STARLIGHT outputs are skipped and listed in the log.
+
+   **Galaxy info (different distances):** the file list is an editable table — type the distance
+   *D* (Mpc) of each fit, used for masses and SFRs of V4 files; empty cells use the *Default D*. Or
+   **Load CSV...** a table with a column with the `.out` / spectrum name (`file`, `name`,
+   `spectrum`...; with or without extension) and one with the distance (`D`, `D_Mpc`, `dist`,
+   `distance`...), e.g.
+
+   ```text
+   name,D,galaxy,type
+   NGC1068_r,14.4,NGC 1068,Sy2
+   NGC4151_r,16.9,NGC 4151,Sy1.5
+   ```
+
+   Any other column (galaxy name, z, type...) is shown and editable in the table and copied to the
+   output CSV, after `File` and `D_Mpc` (the distance used for each fit). **Save CSV...** saves the
+   edited table. From Python:
 
    ```python
    from starlight_runner.batch import find_out_files, batch_results
-   batch_results(find_out_files("out", "*.out"), csv_path="out/pylight_props.csv", fig_dir="out/figures")
+   files = find_out_files("out", "*.out")
+   batch_results(files, csv_path="out/pylight_props.csv", fig_dir="out/figures",
+                 gal_dist=20.0,                                   # default D (Mpc)
+                 per_file={files[0]: {"D": 14.4, "galaxy": "NGC 1068"}})  # optional galaxy info
    ```
 
 ---

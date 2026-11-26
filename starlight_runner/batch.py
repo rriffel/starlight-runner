@@ -48,13 +48,68 @@ def read_fit(path):
             'spec': spec, 'filename': os.path.basename(path), 'version': version}
 
 
-def fit_row(data, config, gal_dist=0.0, name=None):
-    """One table row: File + the PyLight properties (as in Export Table / the run script)."""
+def fit_row(data, config, gal_dist=0.0, name=None, extra=None):
+    """
+    One table row: File (+ ``extra`` columns, e.g. galaxy info) + the PyLight
+    properties (as in Export Table / the run script).
+    """
     props = pylight_properties(data['pars'], data['ParList'], data['pop'],
                                data.get('popComps', []), data.get('version', 'V4'), config, gal_dist)
     row = {'File': name or data['filename']}
+    row.update(extra or {})
     row.update({k: format_pylight_value(k, v, config) for k, v in props.items()})
     return row
+
+
+# --------------------------------------------------------------- galaxy info table
+# A CSV with one row per fit: a column with the name of the .out (or of the
+# spectrum / galaxy, with or without extension) and the distance in Mpc; any
+# other column (galaxy name, z, type...) is copied to the output table.
+NAME_COLUMNS = ("file", "filename", "out", "out_file", "outfile", "fit", "spectrum", "spec", "name")
+DIST_COLUMNS = ("d", "d_mpc", "d(mpc)", "d [mpc]", "dist", "dist_mpc", "distance", "distance_mpc",
+                "dl", "d_l", "lumdist", "lumdistinmpc")
+
+
+def info_key(name):
+    """Matching key of a file / spectrum name: basename without the extension(s) .out/.spec/.csv/..."""
+    base = os.path.basename(str(name).strip())
+    stem, ext = os.path.splitext(base)
+    return stem if ext.lower() in (".out", ".spec", ".csv", ".txt", ".dat", ".fits", ".fit", ".ascii") else base
+
+
+def read_galaxy_info(path):
+    """
+    Read a galaxy info table (CSV/TSV/whitespace). Returns (name_col, dist_col or None, DataFrame
+    with all columns as strings). The name column is the first one called file/name/spectrum/...
+    (else the first column); the distance column is D / D_Mpc / dist / distance / ... (if any).
+    """
+    df = pd.read_csv(path, sep=None, engine="python", dtype=str, comment=None).fillna("")
+    df.columns = [str(c).strip() for c in df.columns]
+    if df.empty or len(df.columns) == 0:
+        raise ValueError(f"{path}: empty table")
+    low = {c.lower(): c for c in df.columns}
+    name_col = next((low[c] for c in NAME_COLUMNS if c in low), df.columns[0])
+    dist_col = next((low[c] for c in DIST_COLUMNS if c in low and low[c] != name_col), None)
+    for c in df.columns:
+        df[c] = df[c].str.strip()
+    return name_col, dist_col, df
+
+
+def match_galaxy_info(files, info_df, name_col):
+    """{file: row dict} for the files whose name matches a row of the info table (by info_key)."""
+    rows = {}
+    for _, r in info_df.iterrows():
+        rows.setdefault(info_key(r[name_col]), r.to_dict())
+    return {f: rows[info_key(f)] for f in files if info_key(f) in rows}
+
+
+def parse_distance(value):
+    """Distance cell -> float (Mpc) or None when empty / not a number."""
+    try:
+        v = float(str(value).strip())
+    except (TypeError, ValueError):
+        return None
+    return v if v == v else None  # NaN -> None
 
 
 def figure_name(rel_name, fig_format="png"):
@@ -64,12 +119,18 @@ def figure_name(rel_name, fig_format="png"):
 
 
 def batch_results(files, config=None, gal_dist=0.0, csv_path=None, fig_dir=None,
-                  fig_format="png", dpi=150, root=None, progress=None, should_stop=None):
+                  fig_format="png", dpi=150, root=None, progress=None, should_stop=None,
+                  per_file=None):
     """
     Process ``files`` (.out). Writes the PyLight table of all of them to
     ``csv_path`` (one row per fit) and, if ``fig_dir`` is given, one figure per
     fit (``<name>_fit.<fig_format>``). ``root``: names in the table are relative
     to it (default: the folder of each file → its basename).
+
+    ``per_file``: {file: {"D": distance in Mpc or None, other columns...}} — galaxy
+    info of each fit. Its D replaces ``gal_dist`` for that fit (empty → ``gal_dist``);
+    when given, the table gets the column D_Mpc (distance used) and the other
+    columns right after File.
 
     ``progress(i, n, path, error)`` is called after each file; ``should_stop()``
     returning True ends the loop early (the table has the fits done so far).
@@ -98,7 +159,14 @@ def batch_results(files, config=None, gal_dist=0.0, csv_path=None, fig_dir=None,
         err = None
         try:
             data = read_fit(path)
-            rows.append(fit_row(data, config, gal_dist, name))
+            extra, dist = None, gal_dist
+            if per_file is not None:
+                info = dict(per_file.get(path) or {})
+                d = parse_distance(info.pop("D", None))
+                dist = gal_dist if d is None else d
+                extra = {"D_Mpc": dist}
+                extra.update(info)
+            rows.append(fit_row(data, config, dist, name, extra))
             if fig is not None and draw_fit(fig, data, config):
                 fpath = os.path.join(fig_dir, figure_name(name, fig_format))
                 fig.savefig(fpath, dpi=dpi, bbox_inches='tight')

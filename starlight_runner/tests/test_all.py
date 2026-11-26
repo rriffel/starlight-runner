@@ -439,3 +439,37 @@ class TestBatchResults(unittest.TestCase):
         self.assertTrue(res["stopped"])
         self.assertEqual(len(res["rows"]), 1)
         self.assertEqual(res["figures"], [])
+
+    def test_galaxy_info(self):
+        import pandas as pd
+        from starlight_runner.batch import (find_out_files, batch_results, read_galaxy_info,
+                                            match_galaxy_info, info_key, parse_distance)
+        self.assertEqual(info_key("sub/NGC1068.out"), "NGC1068")
+        self.assertEqual(info_key("NGC1068"), "NGC1068")
+        self.assertEqual(info_key("IntegratedSpec_r_2.0_3.csv"), "IntegratedSpec_r_2.0_3")
+        self.assertIsNone(parse_distance(""))
+        self.assertIsNone(parse_distance("abc"))
+        self.assertEqual(parse_distance(" 14.4 "), 14.4)
+        # semicolon-separated, names without extension, D column called "Distance"
+        info = os.path.join(self.tmp, "info.csv")
+        with open(info, "w") as f:
+            f.write("Name;Distance;galaxy\na_fit;10;NGC 1\nb_fit.out;;NGC 2\nother;5;X\n")
+        name_col, dist_col, df = read_galaxy_info(info)
+        self.assertEqual((name_col, dist_col), ("Name", "Distance"))
+        files = find_out_files(self.tmp, "*_fit.out")
+        m = match_galaxy_info(files, df, name_col)
+        self.assertEqual(sorted(os.path.basename(k) for k in m), ["a_fit.out", "b_fit.out"])
+        per_file = {f: {"D": m[f]["Distance"], "galaxy": m[f]["galaxy"]} for f in files}
+        csv = os.path.join(self.tmp, "g.csv")
+        res = batch_results(files, csv_path=csv, gal_dist=20.0, per_file=per_file)
+        out = pd.read_csv(csv)
+        self.assertEqual(list(out.columns[:3]), ["File", "D_Mpc", "galaxy"])
+        self.assertEqual(list(out["D_Mpc"]), [10.0, 20.0])          # b_fit: empty D -> default
+        self.assertEqual(list(out["galaxy"]), ["NGC 1", "NGC 2"])
+        # the distance changes the masses of a V4 fit
+        ref = pd.read_csv(csv)
+        batch_results(files[:1], csv_path=csv, gal_dist=0.0, per_file={files[0]: {"D": "40"}})
+        other = pd.read_csv(csv)
+        props = [c for c in ref.columns if c not in ("File", "D_Mpc", "galaxy")]
+        self.assertTrue(any(str(ref.iloc[0][c]) != str(other.iloc[0][c]) for c in props))
+        self.assertEqual(res["errors"], [])

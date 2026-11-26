@@ -47,6 +47,9 @@ STARLIGHT pela interface gráfica (STARLIGHT Runner).
    do PyLight de todos os espectros num só CSV (`out/pylight_props.csv`, um
    espectro por linha) e uma figura por espectro em `out/figures/`. A
    configuração do PyLight (*Open Configuration Editor...*) é a mesma do Step 4.
+   Galáxias com distâncias diferentes: digite a distância D (Mpc) de cada uma na
+   tabela de arquivos ou carregue um CSV com o nome do `.out` e D (**Load CSV...**);
+   as outras colunas desse CSV (nome da galáxia, z...) vão para a tabela de saída.
 
 > **Monitor pequeno?** A janela pode ser reduzida. O botão **☰ Side panel**, no
 > canto direito da barra de status (ou a tecla **F9**), esconde a barra lateral
