@@ -523,7 +523,7 @@ class InteractiveMaskDialog(QDialog):
         super().__init__(parent)
         self.setWindowFlags(Qt.Window | Qt.WindowMaximizeButtonHint | Qt.WindowCloseButtonHint)
         self.setWindowTitle("STARLIGHT — Interactive Mask Studio (CreateMasks Mode)")
-        self.resize(1300, 850)
+        constants.fit_to_screen(self, 1300, 850)
 
         self.wl = wl
         self.flux = flux
@@ -865,7 +865,7 @@ class InteractiveCutDialog(QDialog):
         super().__init__(parent)
         self.setWindowFlags(Qt.Window | Qt.WindowMaximizeButtonHint | Qt.WindowCloseButtonHint)
         self.setWindowTitle("STARLIGHT — Interactive Trimming (Telluric / Extremities)")
-        self.resize(1300, 800)
+        constants.fit_to_screen(self, 1300, 800)
 
         self.raw_wl = raw_wl
         self.raw_flux = raw_flux

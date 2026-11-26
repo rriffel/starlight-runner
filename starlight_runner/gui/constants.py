@@ -114,6 +114,10 @@ QWidget[role="sidebar"] {{
     border-right: 1px solid {c['BORDER_COLOR']};
 }}
 
+QWidget[role="sidebarInner"] {{
+    background-color: {c['CARD_BG']};
+}}
+
 QGroupBox {{
     background: {c['CARD_BG']};
     border: 1px solid {c['BORDER_COLOR']};
@@ -372,3 +376,21 @@ def apply_theme(app, dark=None):
 
 _apply(_colors)
 STYLESHEET = build_stylesheet()
+
+
+def fit_to_screen(widget, width, height, center=True):
+    """
+    Resize ``widget`` to (width, height), but never larger than the available
+    screen (small/old monitors, e.g. 1024×768 or 1366×768), and center it.
+    """
+    from PyQt5.QtWidgets import QApplication
+    screen = QApplication.primaryScreen()
+    if screen is None:
+        widget.resize(width, height)
+        return
+    avail = screen.availableGeometry()
+    w = min(width, int(avail.width() * 0.95))
+    h = min(height, int(avail.height() * 0.92))
+    widget.resize(w, h)
+    if center:
+        widget.move(avail.x() + (avail.width() - w) // 2, avail.y() + (avail.height() - h) // 2)

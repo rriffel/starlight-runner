@@ -16,7 +16,7 @@ A modern, high-performance workflow suite and graphical interface for the **STAR
   1. **Preprocessing & Telluric Cutting:** Galactic dereddening, rest-frame transformation, uniform linear rebinning ($\Delta\lambda$), and interactive telluric / boundary trimming.
   2. **Interactive Spectral Masking (CreateMasks Mode):** Full-screen interactive masking studio with 2-point point-and-click masking, weight controls ($0.0$ for excluded regions, $2.0$ for key features), and optical/NIR presets.
   3. **Multi-core Grid Generation & Parallel Execution:** Automated batch grid generation (`grid_*.inp`), base library validation, and multi-process STARLIGHT execution with live diagnostics console and progress tracking.
-  4. **PyLight Results & Stellar Population Explorer:** Multi-panel visualization of best-fit synthetic spectra, residuals ($O - S$), age/metallicity population decompositions ($\Sigma x_j$, $\Sigma \mu_j$), and AGN feature analysis.
+  4. **PyLight Results & Stellar Population Explorer:** Multi-panel visualization of best-fit synthetic spectra, residuals ($O - S$), age/metallicity population decompositions ($\Sigma x_j$, $\Sigma \mu_j$), and AGN feature analysis; **Batch Files** exports the PyLight table (one CSV) and the figures of every `.out` in a folder at once.
 * **Extinction Laws:** Cardelli, Clayton, & Mathis (1989), Calzetti et al. (2000), Fitzpatrick (1999), Seaton (1979), and Gordon et al. (2024 SMC).
 * **Self-Contained & Production-Ready:** Fully modular architecture with both an interactive GUI and a scriptable Python API.
 
@@ -107,6 +107,11 @@ or
 ```bash
 python -m starlight_runner
 ```
+(`starlight-runner-gui` does the same without keeping a terminal attached.)
+
+**Video tutorial (PT-BR):** [tutorial/tutorial_starlight_runner_aula.mp4](tutorial/tutorial_starlight_runner_aula.mp4) — runs the class example in [`aula/`](aula/README.md) from download to results, including *Batch Files*.
+
+**Small / old monitors (e.g. 1024×768, 1366×768):** the window opens at most the size of the screen and can be made smaller (minimum ≈ 890 px wide; the side panel and the step panels scroll). The **☰ Side panel** button at the right of the status bar (or **F9**) hides the side panel, giving its 240 px to the plots.
 
 ---
 
@@ -173,6 +178,18 @@ python -m starlight_runner
    - High-resolution publication figures (**PNG**, **PDF**, **SVG**).
    - Parameter tables (**CSV**, **TXT**).
 5. **Monte Carlo results:** selecting several `.out` files of the same spectrum in *Open Result(s)* shows every property as **mean ± std** of the fits (metrics, histogram error bars, spectrum band and exported table). This is loaded automatically after a Monte Carlo run (Step ③).
+6. **Batch Files (all .out):** a detached window that processes every `.out` matching a pattern
+   (e.g. `*.out`, `NGC*_r_*.out`; optionally in subfolders) in a directory, like the PyLight loop:
+   one CSV with all the fits (one row per spectrum, same columns as *Export Table*) and one figure per
+   fit (`<name>_fit.png/pdf/svg`, same as *Export Plots*) in a directory you choose. It uses the
+   PyLight configuration of the Configuration Editor (it can be opened from the window) and the
+   galaxy distance given there (V4 files). Files that are not STARLIGHT outputs are skipped and listed
+   in the log. From Python:
+
+   ```python
+   from starlight_runner.batch import find_out_files, batch_results
+   batch_results(find_out_files("out", "*.out"), csv_path="out/pylight_props.csv", fig_dir="out/figures")
+   ```
 
 ---
 
@@ -336,11 +353,14 @@ starlight-runner/
     ├── parser.py                                 # StarlightOutput parser & DataFrame exporter
     ├── pylight_reader.py                         # PyLight output reader for parameters & populations
     ├── montecarlo.py                             # Monte Carlo realizations, mean ± std of all properties  
+    ├── fit_plot.py                               # Step 4 figure of a fit (GUI and batch export)
+    ├── batch.py                                  # PyLight table & figures of many .out at once
     ├── gui/                                      # GUI modular mixins
     │   ├── preprocessing_mixin.py                # Step 1: Preprocessing UI & interactive cut
     │   ├── masking_mixin.py                      # Step 2: Masking UI & CreateMasks mode
     │   ├── grid_mixin.py                         # Step 3: Grid generator & execution UI
     │   ├── results_mixin.py                      # Step 4: PyLight results & export UI
+    │   ├── batch_window.py                       # Step 4: detached Batch Files window
     │   ├── config_mixin.py                       # Global settings & JSON persistence
     │   └── constants.py                          # Theme tokens, styles, colors
     └── templates/                                # Built-in default configuration templates

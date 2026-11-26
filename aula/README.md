@@ -42,6 +42,18 @@ STARLIGHT pela interface gráfica (STARLIGHT Runner).
 
 5. **Step 4 (Results Analysis)**: abra os arquivos de `out/*.out`.
 
+6. **Todos de uma vez:** no Step 4, **Batch Files (all .out)...** abre uma janela
+   separada. Com a pasta `out` e o padrão `*.out`, **Process All** grava a tabela
+   do PyLight de todos os espectros num só CSV (`out/pylight_props.csv`, um
+   espectro por linha) e uma figura por espectro em `out/figures/`. A
+   configuração do PyLight (*Open Configuration Editor...*) é a mesma do Step 4.
+
+> **Monitor pequeno?** A janela pode ser reduzida. O botão **☰ Side panel**, no
+> canto direito da barra de status (ou a tecla **F9**), esconde a barra lateral
+> e deixa mais espaço para os gráficos.
+
+Vídeo com todo o passo a passo: [tutorial/tutorial_starlight_runner_aula.mp4](https://github.com/rriffel/starlight-runner/raw/main/tutorial/tutorial_starlight_runner_aula.mp4).
+
 O que a configuração define:
 
 | Campo | Valor |

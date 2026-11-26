@@ -22,7 +22,7 @@ import pandas as pd
 
 from PyQt5.QtWidgets import *
 from PyQt5.QtCore import Qt, QThread, pyqtSignal, QTimer
-from PyQt5.QtGui import QFont, QPalette, QColor, QIcon, QPixmap
+from PyQt5.QtGui import QFont, QPalette, QColor, QIcon, QPixmap, QKeySequence
 
 import matplotlib
 matplotlib.use('Qt5Agg')
@@ -76,7 +76,7 @@ class MainWindow(QMainWindow, PreprocessingMixin, MaskingMixin, GridMixin, Resul
         self.pylight_config = default_pylight_config()
 
 
-        self.resize(1350, 900)
+        constants.fit_to_screen(self, 1350, 900)
         constants.apply_theme(QApplication.instance())
 
         # State variables
@@ -118,8 +118,8 @@ class MainWindow(QMainWindow, PreprocessingMixin, MaskingMixin, GridMixin, Resul
         main_layout.setSpacing(0)
 
         # Sidebar navigation
-        sidebar = self._create_sidebar()
-        main_layout.addWidget(sidebar)
+        self.sidebar = self._create_sidebar()
+        main_layout.addWidget(self.sidebar)
 
         # Stacked Pages
         self.pages = QStackedWidget(self)
@@ -136,15 +136,34 @@ class MainWindow(QMainWindow, PreprocessingMixin, MaskingMixin, GridMixin, Resul
 
         main_layout.addWidget(self.pages, 1)
 
-        # Status Bar
+        # Status Bar (with the show/hide side panel button: more room on small monitors)
+        self.btn_toggle_sidebar = QToolButton()
+        self.btn_toggle_sidebar.setText("☰ Side panel")
+        self.btn_toggle_sidebar.setCheckable(True)
+        self.btn_toggle_sidebar.setChecked(True)
+        self.btn_toggle_sidebar.setToolTip("Show / hide the side panel (F9): more room for the plots on small screens")
+        self.btn_toggle_sidebar.toggled.connect(self.sidebar.setVisible)
+        self.statusBar().addPermanentWidget(self.btn_toggle_sidebar)
+        sc = QShortcut(QKeySequence("F9"), self)
+        sc.activated.connect(self.btn_toggle_sidebar.toggle)
         self.statusBar().showMessage("Ready — Select or load a spectrum to begin.")
         self.set_active_page(0)
 
     def _create_sidebar(self):
+        # The sidebar scrolls vertically, so it does not set the minimum height of the
+        # window (small monitors): only the step pages' own minimum sizes remain.
+        scroll = QScrollArea()
+        scroll.setFixedWidth(240)
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        scroll.setAttribute(Qt.WA_StyledBackground, True)
+        scroll.setProperty("role", "sidebar")
+
         sidebar = QWidget()
-        sidebar.setFixedWidth(240)
         sidebar.setAttribute(Qt.WA_StyledBackground, True)
-        sidebar.setProperty("role", "sidebar")
+        sidebar.setProperty("role", "sidebarInner")
+        scroll.setWidget(sidebar)
         layout = QVBoxLayout(sidebar)
         layout.setContentsMargins(12, 20, 12, 20)
         layout.setSpacing(8)
@@ -245,7 +264,7 @@ class MainWindow(QMainWindow, PreprocessingMixin, MaskingMixin, GridMixin, Resul
         footer.setStyleSheet("font-size: 11px; line-height: 1.4;")
         layout.addWidget(footer)
 
-        return sidebar
+        return scroll
 
     def _on_toggle_theme(self, checked):
         """Switch between light and dark mode."""

@@ -373,3 +373,69 @@ class TestCsvSpectra(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestBatchResults(unittest.TestCase):
+    """Batch Files: one PyLight table (row per fit) and one figure per .out."""
+    SYNT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "synt")
+    OUTS = ["IntegratedSpec_r_2.0_3_clean.out", "comb_major_6_clean.out"]
+
+    def setUp(self):
+        import tempfile, shutil
+        if not all(os.path.exists(os.path.join(self.SYNT, o)) for o in self.OUTS):
+            self.skipTest("sample .out files not available")
+        self.tmp = tempfile.mkdtemp()
+        os.makedirs(os.path.join(self.tmp, "sub"))
+        shutil.copy(os.path.join(self.SYNT, self.OUTS[0]), os.path.join(self.tmp, "a_fit.out"))
+        shutil.copy(os.path.join(self.SYNT, self.OUTS[1]), os.path.join(self.tmp, "b_fit.out"))
+        shutil.copy(os.path.join(self.SYNT, self.OUTS[0]), os.path.join(self.tmp, "sub", "c_fit.out"))
+        with open(os.path.join(self.tmp, "broken.out"), "w") as f:
+            f.write("not a starlight output\n")
+        with open(os.path.join(self.tmp, "notes.txt"), "w") as f:
+            f.write("x\n")
+
+    def tearDown(self):
+        import shutil
+        if hasattr(self, "tmp"):
+            shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_find_out_files(self):
+        from starlight_runner.batch import find_out_files
+        names = lambda fs: [os.path.relpath(f, self.tmp) for f in fs]
+        self.assertEqual(names(find_out_files(self.tmp)), ["a_fit.out", "b_fit.out", "broken.out"])
+        self.assertEqual(names(find_out_files(self.tmp, "*_fit.out")), ["a_fit.out", "b_fit.out"])
+        self.assertEqual(names(find_out_files(self.tmp, "*_fit.out", recursive=True)),
+                         ["a_fit.out", "b_fit.out", os.path.join("sub", "c_fit.out")])
+        self.assertEqual(find_out_files(os.path.join(self.tmp, "missing")), [])
+
+    def test_table_and_figures(self):
+        import pandas as pd
+        from starlight_runner.batch import find_out_files, batch_results, read_fit, fit_row
+        from starlight_runner.pylight_reader import default_pylight_config
+        files = find_out_files(self.tmp, "*.out", recursive=True)
+        csv = os.path.join(self.tmp, "res", "props.csv")
+        figs = os.path.join(self.tmp, "figs")
+        seen = []
+        res = batch_results(files, default_pylight_config(), csv_path=csv, fig_dir=figs, root=self.tmp,
+                            progress=lambda i, n, p, e: seen.append((i, n, e is None)))
+        self.assertEqual(len(seen), 4)
+        self.assertEqual([s[2] for s in seen], [True, True, False, True])  # broken.out skipped
+        self.assertEqual(len(res["errors"]), 1)
+        df = pd.read_csv(csv)
+        self.assertEqual(list(df["File"]), ["a_fit.out", "b_fit.out", os.path.join("sub", "c_fit.out")])
+        # same values as the single-fit export (Export Table)
+        one = fit_row(read_fit(files[0]), default_pylight_config(), name="a_fit.out")
+        self.assertEqual(list(df.columns), list(one.keys()))
+        self.assertAlmostEqual(float(df.iloc[0][list(one)[1]]), float(one[list(one)[1]]), places=6)
+        self.assertEqual(sorted(os.listdir(figs)), ["a_fit_fit.png", "b_fit_fit.png", "sub__c_fit_fit.png"])
+        self.assertTrue(all(os.path.getsize(f) > 10000 for f in res["figures"]))
+
+    def test_stop_and_no_figures(self):
+        from starlight_runner.batch import find_out_files, batch_results
+        files = find_out_files(self.tmp, "*_fit.out")
+        calls = []
+        res = batch_results(files, csv_path=os.path.join(self.tmp, "t.csv"),
+                            progress=lambda *a: calls.append(a), should_stop=lambda: len(calls) >= 1)
+        self.assertTrue(res["stopped"])
+        self.assertEqual(len(res["rows"]), 1)
+        self.assertEqual(res["figures"], [])
