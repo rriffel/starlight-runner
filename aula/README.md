@@ -36,7 +36,9 @@ STARLIGHT pela interface gráfica (STARLIGHT Runner).
 
 4. **Step 3 (STARLIGHT Grid)** → **Run STARLIGHT**. Responda *Yes* para gerar
    os grids. Os CSVs são convertidos sozinhos para `starlight_input/*.spec`, e
-   os resultados saem em `out/`.
+   os resultados saem em `out/`. Em seguida a interface pede para salvar a
+   configuração: mantenha o nome sugerido (`starlight_gui_config.json`) para não
+   sobrescrever o `starlight_gui_config_aula.json`.
 
 5. **Step 4 (Results Analysis)**: abra os arquivos de `out/*.out`.
 
