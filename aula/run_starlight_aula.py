@@ -19,22 +19,22 @@ WORKDIR = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__
 # standard_mask: one mask file for all spectra (None: <mask_dir>/<spectrum><mask_ext>)
 paths = {
     'starlight_exe': 'StarlightChains_v04RR_25klines_1000Base.exe',
-    'obs_dir': 'prepross',
-    'spec_pattern': '.spec',
+    'obs_dir': 'spectra',
+    'spec_pattern': '*.csv',
     'mask_dir': 'mask',
     'mask_ext': '.mask',
     'standard_mask': None,
     'config_file': 'StCv04.C99.config',
     'base_dir': './BasesDir/',
     'base_file': 'Base.BC03.N',
-    'out_dir': './synt/',
+    'out_dir': 'out',
 }
 
 # ---- Synthesis parameters (Step 3) -----------------------------------------
 # norm_window = normalization window = S/N window; l_norm of the bases = its mean
 synthesis = {
-    'fit_range': (3750.0, 6880.0),
-    'norm_window': (5650.0, 5750.0),
+    'fit_range': (3700.0, 6900.0),
+    'norm_window': (4010.0, 4060.0),
     'kinematics': 'FIT',
     'error_spectrum': False,
     'flag_spectrum': False,
