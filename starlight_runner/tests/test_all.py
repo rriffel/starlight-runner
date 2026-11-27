@@ -375,6 +375,34 @@ if __name__ == "__main__":
     unittest.main()
 
 
+class TestStellarNormLight(unittest.TestCase):
+    """Light-weighted <log t> and <Z>: total light (default) vs stellar light only."""
+
+    def _props(self, stellar_norm):
+        from starlight_runner.pylight_reader import pylight_properties, default_pylight_config
+        # columns: x_j, Mini_j, Mcor_j, age_j, Z_j, (L/M)_j, j ; FC = 10 % of the light
+        pop = np.array([[45.0, 50.0, 50.0, 1e9, 0.02, 1.0, 1],
+                        [45.0, 50.0, 50.0, 1e9, 0.02, 1.0, 2],
+                        [10.0, 0.0, 0.0, 0.0, 0.0, 0.0, 3]])
+        comps = ["bc03_a.spec", "bc03_b.spec", "agn_fc_0.5"]
+        cfg = default_pylight_config()
+        cfg["StellarNormLight"] = stellar_norm
+        return pylight_properties(np.array([]), [], pop, comps, "V4", cfg)
+
+    def test_default_keeps_fc_in_weights(self):
+        p = self._props(False)
+        self.assertAlmostEqual(p["Mage_L"], 0.9 * 9.0)
+        self.assertAlmostEqual(p["MZ_L"], 0.9 * 0.02)
+
+    def test_renormalized_to_stellar_light(self):
+        p, d = self._props(True), self._props(False)
+        self.assertAlmostEqual(p["Mage_L"], 9.0)
+        self.assertAlmostEqual(p["MZ_L"], 0.02)
+        # mass-weighted means and the light budget are not changed
+        for k in ("Mage_M", "MZ_M", "xo", "xy"):
+            self.assertEqual(p[k], d[k])
+
+
 class TestBatchResults(unittest.TestCase):
     """Batch Files: one PyLight table (row per fit) and one figure per .out."""
     SYNT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "synt")

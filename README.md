@@ -174,6 +174,11 @@ python -m starlight_runner
    - **Binned Population Vectors:** Young ($t \le 100\text{ Myr}$), Intermediate ($100\text{ Myr} < t \le 2\text{ Gyr}$), and Old ($t > 2\text{ Gyr}$).
    - **AGN Components:** Visual analysis of featureless continuum (FC) power-law index $\alpha$ and hot dust (BB) temperature bins.
 3. **Pylight Configuration Editor:** Dynamically adjust metallicity display lists, $Z_\odot$, age bin intervals, and AGN component toggles.
+   Light-weighted $\langle\log t\rangle_L$ and $\langle Z\rangle_L$ use, by default, the fractions of the
+   *total* light ($x_j$, FC included), so the stellar weights add up to $1 - FC/100$. The option
+   **Mean age/Z (light) renormalized to stellar light** (`StellarNormLight` in scripts) uses
+   $x_j/\sum x_{\rm SSP}$ instead, i.e. the means over the stellar light alone (the default values
+   divided by $1 - FC/100$). Population vectors, FC fractions and mass-weighted means are not changed.
 4. **Export:**
    - High-resolution publication figures (**PNG**, **PDF**, **SVG**).
    - Parameter tables (**CSV**, **TXT**).

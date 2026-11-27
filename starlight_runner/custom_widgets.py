@@ -332,6 +332,15 @@ class PylightConfigDialog(QDialog):
         self.chk_onlyfc = QCheckBox()
         self.chk_onlyfc.setChecked(self.config.get("OnlyFC", False))
         form.addRow("Only FC:", self.chk_onlyfc)
+
+        self.chk_stellar_norm = QCheckBox()
+        self.chk_stellar_norm.setChecked(self.config.get("StellarNormLight", False))
+        self.chk_stellar_norm.setToolTip(
+            "Light-weighted <log t> and <Z> over the stellar light only:\n"
+            "weights x_j / sum(x_SSP) instead of x_j / 100 (FC and hot dust\n"
+            "left out). Equals the default values divided by (1 - FC/100).\n"
+            "Population vectors and FC fractions are not changed.")
+        form.addRow("Mean age/Z (light) renormalized to stellar light:", self.chk_stellar_norm)
         
         self.chk_pltmask = QCheckBox()
         self.chk_pltmask.setChecked(self.config.get("pltmask", False))
@@ -383,6 +392,7 @@ class PylightConfigDialog(QDialog):
             self.config["Zs"] = [z for z in (float(x) for x in zs_str.split(',') if x) if z > 0]
             self.config["IsAGNComp"] = self.chk_agn.isChecked()
             self.config["OnlyFC"] = self.chk_onlyfc.isChecked()
+            self.config["StellarNormLight"] = self.chk_stellar_norm.isChecked()
             self.config["pltmask"] = self.chk_pltmask.isChecked()
             self.config["NormFac"] = self.sb_normfac.value()
             self.config["zsun"] = self.sb_zsun.value()

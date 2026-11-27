@@ -189,6 +189,9 @@ def default_pylight_config():
         'Zs': [0.00382, 0.00959, 0.0152, 0.02409],
         'IsAGNComp': False,  # AGN components (FC, hot dust) off by default
         'OnlyFC': False,
+        # light-weighted <log t> and <Z> renormalized to the stellar light (FC/hot dust
+        # left out of the weights); False: weights are fractions of the total light
+        'StellarNormLight': False,
         'pltmask': False,
         'NormFac': 1,
         'SaveDist': True,
@@ -307,11 +310,18 @@ def pylight_properties(pars, ParList, pop, popComps, version, config, gal_dist=0
     px_s, pm_s = popx[sumvec], popm[sumvec]
     la_s, z_s = log_age[sumvec], Z_j[sumvec]
     sum_px_s, sum_pm_s = np.sum(px_s), np.sum(pm_s)
-    # Light-weighted means are NOT renormalized to the stellar light: popx is the
-    # fraction of the total light (FC included, sums to 100), so the FC light
-    # stays in the budget and the stellar weights add up to < 100 %.
-    meanAgex = np.sum((px_s / 100.0) * la_s) if np.sum(popx) > 0 else np.nan
-    meanZx = np.sum((px_s / 100.0) * z_s) if np.sum(popx) > 0 else np.nan
+    # Light-weighted means. Default: NOT renormalized to the stellar light: popx is
+    # the fraction of the total light (FC included, sums to 100), so the stellar
+    # weights add up to 1 - FC/100 (as if the FC had log t = 0 and Z = 0).
+    # StellarNormLight: weights x_j / sum(x_SSP), i.e. means over the stellar light
+    # alone (= the default values divided by 1 - FC/100); the light budget
+    # (binned vectors, FC) is not changed.
+    if config.get('StellarNormLight', False):
+        meanAgex = np.sum((px_s / sum_px_s) * la_s) if sum_px_s > 0 else np.nan
+        meanZx = np.sum((px_s / sum_px_s) * z_s) if sum_px_s > 0 else np.nan
+    else:
+        meanAgex = np.sum((px_s / 100.0) * la_s) if np.sum(popx) > 0 else np.nan
+        meanZx = np.sum((px_s / 100.0) * z_s) if np.sum(popx) > 0 else np.nan
     meanAgem = np.sum((pm_s / sum_pm_s) * la_s) if sum_pm_s > 0 else np.nan
     meanZm = np.sum((pm_s / sum_pm_s) * z_s) if sum_pm_s > 0 else np.nan
 
