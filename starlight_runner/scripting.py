@@ -120,6 +120,7 @@ class StarlightRunner:
         self.paths = {}
         self.synthesis = {}
         self.monte_carlo = {"enabled": False}
+        self.resolution = {"homogenize": False}
         self.pylight = {}
         self.preprocessing = {"apply": False}
         self.mask_intervals = []
@@ -152,6 +153,16 @@ class StarlightRunner:
         """Monte Carlo errors (needs an error spectrum): ``n`` realizations per spectrum."""
         self.monte_carlo = dict(enabled=bool(enabled), n=int(n), mc_dir=mc_dir,
                                 keep_spectra=bool(keep_spectra), seed=seed)
+
+    def set_resolution(self, homogenize=False, data=None, base=None, target=None):
+        """
+        Resolution homogenization of data and base before the fit (see
+        starlight_runner.resolution). ``data`` / ``base``: {"FWHM": v} (A),
+        {"sigma_kms": v}, {"sigma": v} (A) or {"R": v}, v a number or a
+        two-column file (wavelength, value); ``target``: None = FWHM(lambda) =
+        max(data, base), "auto" = constant, broadest in the fit window, or a FWHM (A).
+        """
+        self.resolution = dict(homogenize=bool(homogenize), data=data, base=base, target=target)
 
     def set_pylight(self, config=None, galaxy_distance=0.0, table="pylight_props.csv"):
         """
@@ -244,6 +255,23 @@ class StarlightRunner:
         }
         if pl.get("config"):
             state["pylight_config"] = pl["config"]
+        rs = self.resolution
+        if len(rs) > 1:  # set_resolution() was called
+            def kind_value(spec):
+                if not spec:
+                    return "FWHM", ""
+                if not isinstance(spec, dict):
+                    return "FWHM", f"{float(spec):g}"
+                k, v = next(iter(spec.items()))
+                return k, (f"{v:g}" if isinstance(v, (int, float)) else str(v))
+            dk, dv = kind_value(rs.get("data"))
+            bk, bv = kind_value(rs.get("base"))
+            tgt = rs.get("target")
+            state.update({"homog_enabled": bool(rs.get("homogenize")),
+                          "homog_data_kind": dk, "homog_data": dv,
+                          "homog_base_kind": bk, "homog_base": bv,
+                          "homog_target": "max" if tgt in (None, "max") else ("auto" if tgt == "auto" else "fixed"),
+                          "homog_target_fwhm": float(tgt) if tgt not in (None, "max", "auto") else 5.0})
         pp = self.preprocessing
         if len(pp) > 1:  # set_preprocessing() was called
             dg = pp.get("downgrade") or {}
@@ -295,6 +323,15 @@ class StarlightRunner:
             cfg.pop("Zs_source", None)
             migrate_fc_bins(cfg)
         self.set_pylight(config=cfg, galaxy_distance=state.get("gal_dist", 0.0))
+        if any(k.startswith("homog_") for k in state):
+            from .resolution import make_spec
+            tmode = state.get("homog_target", "max")
+            self.set_resolution(
+                homogenize=state.get("homog_enabled", False),
+                data=make_spec(state.get("homog_data_kind", "FWHM"), state.get("homog_data")),
+                base=make_spec(state.get("homog_base_kind", "FWHM"), state.get("homog_base")),
+                target=None if tmode == "max" else ("auto" if tmode == "auto"
+                                                     else float(state.get("homog_target_fwhm", 5.0))))
         downgrade = None
         if state.get("downgrade_res_enabled"):
             downgrade = {
@@ -326,7 +363,10 @@ class StarlightRunner:
             olsyn_ini=float(s["fit_range"][0]), olsyn_fin=float(s["fit_range"][1]),
             llow_sn=float(lo), lupp_sn=float(hi), kinematics=s["kinematics"],
             is_err_available=int(s["error_spectrum"]), is_flag_available=int(s["flag_spectrum"]),
-            seed=s["seed"], procs=self.procs, data_ext=p["spec_pattern"])
+            seed=s["seed"], procs=self.procs, data_ext=p["spec_pattern"],
+            homogenize_resolution=self.resolution.get("homogenize", False),
+            data_resolution=self.resolution.get("data"), base_resolution=self.resolution.get("base"),
+            target_resolution=self.resolution.get("target"))
 
     def execute(self, update_config_norm=False, log=print):
         """
@@ -385,7 +425,9 @@ class StarlightRunner:
                 cfg.mask_dir = os.path.dirname(std_mask) or "."
                 log(f"Standard mask for all spectra: {std_mask}")
 
-            grids = generate_grid_files(specs, cfg, default_mask_file=std_mask)
+            if cfg.homogenize_resolution and (cfg.data_resolution is None or cfg.base_resolution is None):
+                raise ValueError("set_resolution(homogenize=True) needs data= and base= resolutions.")
+            grids = generate_grid_files(specs, cfg, default_mask_file=std_mask, log=log)
             log(f"{len(grids)} grid file(s): {', '.join(grids)}")
 
             jobs = []
@@ -530,6 +572,8 @@ def generate_script(state, workdir_rel="."):
                      "av": pp["av"], "rv": pp["rv"], "rebin_step": pp["rebin_step"], "trim": pp["trim"],
                      "telluric_cuts": pp["telluric_cuts"],
                      "downgrade": pp["downgrade"]}
+    resolution = {"homogenize": r.resolution.get("homogenize", False), "data": r.resolution.get("data"),
+                  "base": r.resolution.get("base"), "target": r.resolution.get("target")}
     mask_intervals = r.mask_intervals
     lf = r.loaded_files or {}
     loaded_files = {"step1": lf.get("step1"), "step1_processed": lf.get("step1_processed", False),
@@ -563,6 +607,13 @@ synthesis = {_fmt(synthesis)}
 # ---- Monte Carlo errors (need an error spectrum) ---------------------------
 monte_carlo = {_fmt(monte_carlo)}
 
+# ---- Resolution homogenization of data and base (Step 3) --------------------
+# data / base: {{'FWHM': v}} (A), {{'sigma_kms': v}}, {{'sigma': v}} (A) or {{'R': v}};
+#   v a number or a two-column file (wavelength, value), rest frame of the spectra
+# target: None = FWHM(lambda) = max(data, base); 'auto' = constant, broadest in the
+#   fit window; a number = constant FWHM (A)
+resolution = {_fmt(resolution)}
+
 # ---- Step 1: preprocessing ---------------------------------------------------
 # apply=False: only kept as the GUI's Step 1 settings (spectra are fitted as they are).
 # apply=True : every spectrum is corrected as in Step 1 (deredden, rest frame,
@@ -595,6 +646,7 @@ def run():
     runner.set_paths(**paths)
     runner.set_synthesis(**synthesis)
     runner.set_monte_carlo(**monte_carlo)
+    runner.set_resolution(**resolution)
     runner.set_pylight(**pylight)
     # update_config_norm=True rewrites the .config when its normalization differs
     # (backup .bak); False uses a copy from starlight_input/
@@ -670,6 +722,10 @@ def import_script(path, gui_cwd=None):
                   "base_dir", "base_file", "out_dir"):
             rec.paths[k] = rebase(rec.paths.get(k))
         rec.monte_carlo["mc_dir"] = rebase(rec.monte_carlo.get("mc_dir"))
+        for k in ("data", "base"):
+            spec = rec.resolution.get(k)
+            if isinstance(spec, dict):
+                rec.resolution[k] = {kk: (rebase(v) if isinstance(v, str) else v) for kk, v in spec.items()}
         lf = rec.loaded_files or {}
         for k in ("step1", "step2"):
             if lf.get(k):

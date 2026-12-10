@@ -273,6 +273,8 @@ class GridMixin:
 
         left_layout.addWidget(grp_pars)
 
+        left_layout.addWidget(self._create_homogenization_group())
+
 
 
         btn_generate_grids = QPushButton("Generate Grid Files (grid_*.inp)")
@@ -337,6 +339,149 @@ class GridMixin:
 
         return page
 
+
+    # ------------------------------------------------ resolution homogenization
+    HOMOG_KINDS = [("FWHM (Å)", "FWHM"), ("σ (km/s)", "sigma_kms"), ("σ (Å)", "sigma"), ("R = λ/Δλ", "R")]
+    HOMOG_TARGETS = [("max(data, base) at each λ", "max"),
+                     ("Constant: broadest in fit window", "auto"),
+                     ("Constant FWHM (Å)", "fixed")]
+
+    def _create_homogenization_group(self):
+        grp = QGroupBox("3. Resolution Homogenization")
+        form = QFormLayout(grp)
+
+        self.chk_homog = QCheckBox("Bring data and base to a common resolution")
+        self.chk_homog.setToolTip(
+            "Before the grids are written, the resolution of the spectra and of the base are\n"
+            "compared over the fit window and whichever is sharper is convolved with a Gaussian:\n"
+            "• the base → cached copy next to the Bases Directory (<dir>_slr_<base file>_...),\n"
+            "  reused by later runs; AGN components (agn_fc_*, agn_bb_*) are copied unchanged;\n"
+            "• the spectra → starlight_input/homogenized/ (flux and error).\n"
+            "Resolutions are taken in the rest frame of the spectra (observed FWHM / (1+z)).")
+        form.addRow(self.chk_homog)
+
+        def value_row(attr_combo, attr_text, default_kind, default_value, tip):
+            combo = QComboBox()
+            for label, _key in self.HOMOG_KINDS:
+                combo.addItem(label)
+            combo.setCurrentIndex([k for _l, k in self.HOMOG_KINDS].index(default_kind))
+            combo.setFixedWidth(110)
+            txt = QLineEdit(default_value)
+            txt.setToolTip(tip + "\nA number, or a text file with two columns: wavelength (Å), value.")
+            btn = QPushButton("...")
+            btn.setFixedWidth(36)
+            btn.setToolTip("Choose a two-column file (wavelength, value)")
+            btn.clicked.connect(lambda: self._on_browse_homog_file(txt))
+            row = QHBoxLayout()
+            row.addWidget(combo)
+            row.addWidget(txt, 1)
+            row.addWidget(btn)
+            setattr(self, attr_combo, combo)
+            setattr(self, attr_text, txt)
+            return row, (combo, txt, btn)
+
+        row_data, w_data = value_row("combo_homog_data_kind", "txt_homog_data", "FWHM", "",
+                                     "Resolution of the spectra as they reach STARLIGHT\n"
+                                     "(after any Step 1 downgrade).")
+        form.addRow("Data:", row_data)
+        self.btn_homog_from_step1 = QPushButton("Use Step 1 target")
+        self.btn_homog_from_step1.setToolTip("Copy the target resolution of Step 1 (Downgrade Resolution)")
+        self.btn_homog_from_step1.clicked.connect(self._on_homog_from_step1)
+        form.addRow("", self.btn_homog_from_step1)
+
+        row_base, w_base = value_row("combo_homog_base_kind", "txt_homog_base", "FWHM", "3.0",
+                                     "Resolution of the base spectra (e.g. BC03 ≈ 3 Å, MILES 2.51 Å).")
+        form.addRow("Base:", row_base)
+
+        row_tgt = QHBoxLayout()
+        self.combo_homog_target = QComboBox()
+        for label, _key in self.HOMOG_TARGETS:
+            self.combo_homog_target.addItem(label)
+        self.combo_homog_target.setToolTip(
+            "max(data, base): at each λ the broader of the two (default); the base follows the\n"
+            "data where they are broader and the data go to the base where they are sharper.\n"
+            "Constant: the broadest data or base FWHM in the fit window, or a FWHM you choose.")
+        self.spin_homog_target = QDoubleSpinBox()
+        self.spin_homog_target.setRange(0.01, 1000.0)
+        self.spin_homog_target.setDecimals(2)
+        self.spin_homog_target.setValue(5.0)
+        self.spin_homog_target.setSuffix(" Å")
+        row_tgt.addWidget(self.combo_homog_target, 1)
+        row_tgt.addWidget(self.spin_homog_target)
+        form.addRow("Common:", row_tgt)
+        self.combo_homog_target.currentIndexChanged.connect(self._update_homog_widgets)
+
+        self._homog_widgets = list(w_data) + list(w_base) + [self.btn_homog_from_step1, self.combo_homog_target]
+        self.chk_homog.toggled.connect(self._update_homog_widgets)
+        self._update_homog_widgets()
+        return grp
+
+    def _update_homog_widgets(self, *_):
+        on = self.chk_homog.isChecked()
+        for w in self._homog_widgets:
+            w.setEnabled(on)
+        self.spin_homog_target.setEnabled(on and self.HOMOG_TARGETS[self.combo_homog_target.currentIndex()][1] == "fixed")
+
+    def _on_browse_homog_file(self, line_edit):
+        f, _ = QFileDialog.getOpenFileName(self, "Resolution file (two columns: wavelength, value)", ".",
+                                           "Text files (*.txt *.dat *.csv *.ascii);;All Files (*)")
+        if f:
+            line_edit.setText(self._to_relpath(f))
+
+    def _on_homog_from_step1(self):
+        """Data resolution = target of the Step 1 downgrade (mode R / σ km/s / FWHM)."""
+        if not hasattr(self, 'combo_res_mode'):
+            return
+        key = ("R", "sigma_kms", "FWHM")[self.combo_res_mode.currentIndex()]
+        if getattr(self, 'rad_res_tgt_file', None) is not None and self.rad_res_tgt_file.isChecked():
+            value = getattr(self, 'res_tgt_file_path', "")
+            if not value:
+                QMessageBox.warning(self, "Step 1", "The Step 1 target is a vector file, but none was chosen.")
+                return
+        else:
+            value = f"{self.spin_res_tgt.value():g}"
+        self.combo_homog_data_kind.setCurrentIndex([k for _l, k in self.HOMOG_KINDS].index(key))
+        self.txt_homog_data.setText(value)
+        if hasattr(self, 'chk_downgrade_res') and not self.chk_downgrade_res.isChecked():
+            self.statusBar().showMessage("Note: Downgrade Resolution is off in Step 1; "
+                                         "its target was copied anyway.", 8000)
+
+    def _homog_settings(self):
+        """(enabled, data spec, base spec, target) from the Step 3 widgets."""
+        from ..resolution import make_spec
+        kinds = [k for _l, k in self.HOMOG_KINDS]
+        data = make_spec(kinds[self.combo_homog_data_kind.currentIndex()], self.txt_homog_data.text())
+        base = make_spec(kinds[self.combo_homog_base_kind.currentIndex()], self.txt_homog_base.text())
+        mode = self.HOMOG_TARGETS[self.combo_homog_target.currentIndex()][1]
+        target = {"max": None, "auto": "auto", "fixed": self.spin_homog_target.value()}[mode]
+        return self.chk_homog.isChecked(), data, base, target
+
+    def _homog_state(self):
+        return {"homog_enabled": self.chk_homog.isChecked(),
+                "homog_data_kind": [k for _l, k in self.HOMOG_KINDS][self.combo_homog_data_kind.currentIndex()],
+                "homog_data": self.txt_homog_data.text().strip(),
+                "homog_base_kind": [k for _l, k in self.HOMOG_KINDS][self.combo_homog_base_kind.currentIndex()],
+                "homog_base": self.txt_homog_base.text().strip(),
+                "homog_target": self.HOMOG_TARGETS[self.combo_homog_target.currentIndex()][1],
+                "homog_target_fwhm": self.spin_homog_target.value()}
+
+    def _apply_homog_state(self, state):
+        kinds = [k for _l, k in self.HOMOG_KINDS]
+        targets = [k for _l, k in self.HOMOG_TARGETS]
+        if state.get("homog_data_kind") in kinds:
+            self.combo_homog_data_kind.setCurrentIndex(kinds.index(state["homog_data_kind"]))
+        if state.get("homog_base_kind") in kinds:
+            self.combo_homog_base_kind.setCurrentIndex(kinds.index(state["homog_base_kind"]))
+        if "homog_data" in state:
+            self.txt_homog_data.setText(str(state["homog_data"] or ""))
+        if "homog_base" in state:
+            self.txt_homog_base.setText(str(state["homog_base"] or ""))
+        if state.get("homog_target") in targets:
+            self.combo_homog_target.setCurrentIndex(targets.index(state["homog_target"]))
+        if "homog_target_fwhm" in state:
+            self.spin_homog_target.setValue(float(state["homog_target_fwhm"]))
+        self.chk_homog.setChecked(bool(state.get("homog_enabled", False)))
+        self._update_homog_widgets()
 
     def _to_relpath(self, path):
         if not path:
@@ -593,6 +738,12 @@ class GridMixin:
         self.starlight_config.is_flag_available = 1 if self.chk_flag_spec.isChecked() else 0
         self.starlight_config.seed = self.spin_seed.value()
         self.starlight_config.procs = self.spin_procs.value()
+        if hasattr(self, 'chk_homog'):
+            try:
+                (self.starlight_config.homogenize_resolution, self.starlight_config.data_resolution,
+                 self.starlight_config.base_resolution, self.starlight_config.target_resolution) = self._homog_settings()
+            except ValueError:
+                self.starlight_config.homogenize_resolution = self.chk_homog.isChecked()
 
 
     def _resolve_spectrum_files(self, raw_input, ext_pattern="*.spec"):
@@ -738,14 +889,25 @@ class GridMixin:
             if std_mask:
                 # STARLIGHT reads <mask_dir>/<mask name>: point mask_dir to the standard mask's folder
                 cfg.mask_dir = os.path.dirname(std_mask) or "."
-            grids = generate_grid_files(spec_files, cfg, default_mask_file=std_mask)
+            if cfg.homogenize_resolution:
+                if cfg.data_resolution is None or cfg.base_resolution is None:
+                    raise ValueError("Resolution homogenization is on: give the data and the base resolution "
+                                     "(Step 3, '3. Resolution Homogenization').")
+                QApplication.setOverrideCursor(Qt.WaitCursor)
+            try:
+                grids = generate_grid_files(spec_files, cfg, default_mask_file=std_mask,
+                                            log=self.txt_log.append)
+            finally:
+                if cfg.homogenize_resolution:
+                    QApplication.restoreOverrideCursor()
             if std_mask:
                 self.txt_log.append(f"🎭 Standard mask for all spectra: {std_mask}")
             n_conv = sum(needs_conversion(f) for f in spec_files)
             if n_conv:
                 self.txt_log.append(
                     f"🔄 {n_conv} spectrum(a) (CSV/header) converted to STARLIGHT ASCII .spec in "
-                    f"'{DEFAULT_CONVERTED_DIR}/' (used as obs_dir in the grids)."
+                    f"'{DEFAULT_CONVERTED_DIR}/'"
+                    + ("." if cfg.homogenize_resolution else " (used as obs_dir in the grids).")
                 )
             self.txt_log.append(f"✅ Generated {len(grids)} grid file(s) for {len(spec_files)} spectrum(a) in '{obs_dir}' ({ext_pattern}):")
             for g in grids:

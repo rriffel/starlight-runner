@@ -343,7 +343,11 @@ class TestCsvSpectra(unittest.TestCase):
                  "telluric_cuts": [{"low": 5360.0, "upp": 5380.0, "name": "spike"}],
                  "downgrade_res_enabled": True, "res_mode": 2, "res_ini": 2.5, "res_tgt": 6.0,
                  "res_ini_is_file": False, "res_tgt_is_file": False, "preprocessing_apply": True,
-                 "masks": [{"low": 6550.0, "upp": 6580.0, "weight": 0.0, "name": "Ha"}]}
+                 "masks": [{"low": 6550.0, "upp": 6580.0, "weight": 0.0, "name": "Ha"}],
+                 # resolution homogenization
+                 "homog_enabled": True, "homog_data_kind": "R", "homog_data": "1500",
+                 "homog_base_kind": "FWHM", "homog_base": "3", "homog_target": "fixed",
+                 "homog_target_fwhm": 4.5}
         script = os.path.join(self.tmp, "run.py")
         with open(script, "w") as fh:
             fh.write(generate_script(state, workdir_rel="."))
@@ -373,6 +377,132 @@ class TestCsvSpectra(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestResolutionHomogenization(unittest.TestCase):
+    """Common spectral resolution of data and base (starlight_runner.resolution)."""
+
+    def setUp(self):
+        import tempfile
+        self.tmp = tempfile.mkdtemp()
+        self.cwd = os.getcwd()
+        os.chdir(self.tmp)
+
+    def tearDown(self):
+        import shutil
+        os.chdir(self.cwd)
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    @staticmethod
+    def _fwhm_of_line(wave, flux):
+        """FWHM of an emission line: 2.3548 * sqrt(second moment)."""
+        w = flux / flux.sum()
+        mu = np.sum(w * wave)
+        return 2.3548200450309493 * np.sqrt(np.sum(w * (wave - mu) ** 2))
+
+    def test_fwhm_specs(self):
+        from starlight_runner.resolution import fwhm_array, make_spec
+        wave = np.array([4000.0, 6000.0])
+        np.testing.assert_allclose(fwhm_array(wave, {"R": 2000}), [2.0, 3.0])
+        np.testing.assert_allclose(fwhm_array(wave, {"FWHM": 2.5}), [2.5, 2.5])
+        np.testing.assert_allclose(fwhm_array(wave, {"sigma": 1.0}), [2.35482, 2.35482], rtol=1e-5)
+        np.testing.assert_allclose(fwhm_array(wave, {"sigma_kms": 100.0}),
+                                   2.35482 * 100.0 / 299792.458 * wave, rtol=1e-5)
+        np.savetxt("res.txt", [[3000.0, 2.0], [7000.0, 4.0]])
+        np.testing.assert_allclose(fwhm_array(wave, make_spec("FWHM", "res.txt")), [2.5, 3.5])
+        self.assertEqual(make_spec("R", " 1500 "), {"R": 1500.0})
+        self.assertIsNone(make_spec("FWHM", ""))
+
+    def test_kernel_reaches_target(self):
+        from starlight_runner.resolution import kernel_matrix, kernel_sigma
+        wave = np.arange(5000.0, 5100.0, 0.5)
+        flux = np.exp(-0.5 * ((wave - 5050.0) / (2.0 / 2.3548200450309493)) ** 2)  # FWHM 2 A
+        out = kernel_matrix(wave, kernel_sigma(4.0, np.full_like(wave, 2.0))) @ flux
+        self.assertAlmostEqual(self._fwhm_of_line(wave, out), 4.0, delta=0.05)
+        self.assertAlmostEqual(out.sum(), flux.sum(), delta=1e-6 * flux.sum())
+
+    def test_choose_target(self):
+        from starlight_runner.resolution import choose_target
+        wave = np.arange(4000.0, 7001.0)
+        data = wave / 2000.0  # R = 2000: 2.0-3.5 A
+        info = choose_target(data, wave, 3.0, 4000, 7000)
+        self.assertEqual(info["mode"], "lambda")
+        self.assertAlmostEqual(info["target_min"], 3.0)
+        self.assertAlmostEqual(info["target"], 3.5)
+        self.assertTrue(info["degrade_base"] and info["degrade_data"])
+        info = choose_target(data, wave, 3.0, 4000, 7000, "auto")
+        self.assertEqual((info["mode"], info["target"]), ("constant", 3.5))
+        info = choose_target(data, wave, 3.0, 4000, 7000, 2.5)
+        self.assertEqual(len(info["warnings"]), 2)  # sharper than both in part of the window
+
+    def _make_base_and_spectrum(self):
+        os.makedirs("bases")
+        wave = np.arange(3000.0, 8000.0, 1.0)
+        line = np.exp(-0.5 * ((wave - 5000.0) / (2.0 / 2.3548200450309493)) ** 2)  # FWHM 2 A
+        for name in ("ssp_a.spec", "ssp_b.spec", "agn_fc_0.5.spec"):
+            with open(os.path.join("bases", name), "w") as fh:
+                fh.write("# test base\n")
+                np.savetxt(fh, np.column_stack([wave, 1.0 + line]))
+        with open("Base.test", "w") as fh:
+            fh.write("3 [N_base]\n")
+            fh.write("ssp_a.spec 1.0e9 0.02 a 1.0 0 0.0\n")
+            fh.write("ssp_b.spec 1.0e10 0.02 b 1.0 0 0.0\n")
+            fh.write("agn_fc_0.5.spec 0.0 0.0 fc 1.0 0 0.0\n")
+        os.makedirs("spectra")
+        swave = np.arange(4000.0, 6000.0, 1.0)
+        sline = np.exp(-0.5 * ((swave - 5000.0) / (2.0 / 2.3548200450309493)) ** 2)  # FWHM 2 A
+        np.savetxt(os.path.join("spectra", "gal.spec"),
+                   np.column_stack([swave, 1.0 + sline, np.full_like(swave, 0.1)]))
+        return os.path.join("spectra", "gal.spec")
+
+    def _config(self, **kw):
+        from starlight_runner.runner import StarlightConfig
+        return StarlightConfig(base_dir="bases", base_file="Base.test", obs_dir="spectra", out_dir="out",
+                               olsyn_ini=4100, olsyn_fin=5900, procs=1, homogenize_resolution=True, **kw)
+
+    def test_base_degraded_and_cached(self):
+        from starlight_runner.runner import generate_grid_files
+        spec = self._make_base_and_spectrum()
+        cfg = self._config(data_resolution={"FWHM": 2.0}, base_resolution={"FWHM": 2.0}, target_resolution=3.0)
+        log = []
+        grid = generate_grid_files([spec], cfg, log=log.append)[0]
+        lines = open(grid).read().splitlines()
+        base_dir = lines[1].split()[0]
+        self.assertTrue(base_dir.startswith("bases_slr_Base.test_FWHM2.00to3.00"))
+        self.assertEqual(lines[2].split()[0], "starlight_input/homogenized/")
+        # SSPs at the common FWHM, AGN component untouched
+        a = np.loadtxt(os.path.join(base_dir, "ssp_a.spec"))
+        self.assertAlmostEqual(self._fwhm_of_line(a[1950:2050, 0], a[1950:2050, 1] - 1.0), 3.0, delta=0.05)
+        self.assertEqual(open(os.path.join(base_dir, "agn_fc_0.5.spec")).read(),
+                         open(os.path.join("bases", "agn_fc_0.5.spec")).read())
+        # the spectrum too
+        g = np.loadtxt("starlight_input/homogenized/gal.spec")
+        self.assertAlmostEqual(self._fwhm_of_line(g[950:1050, 0], g[950:1050, 1] - 1.0), 3.0, delta=0.05)
+        self.assertTrue(any("common constant FWHM 3.00" in l for l in log))
+        # second run: same cached folder (not rewritten)
+        mtime = os.path.getmtime(os.path.join(base_dir, "ssp_a.spec"))
+        generate_grid_files([spec], cfg)
+        self.assertEqual(mtime, os.path.getmtime(os.path.join(base_dir, "ssp_a.spec")))
+
+    def test_max_mode_and_unchanged_data(self):
+        from starlight_runner.runner import generate_grid_files
+        spec = self._make_base_and_spectrum()
+        # data broader than the base everywhere: only the base is degraded, data used as they are
+        cfg = self._config(data_resolution={"R": 1000}, base_resolution={"FWHM": 2.0})
+        grid = generate_grid_files([spec], cfg)[0]
+        lines = open(grid).read().splitlines()
+        self.assertIn("_LSF", lines[1])
+        self.assertEqual(lines[2].split()[0], "spectra/")
+        self.assertTrue(os.path.isfile(os.path.join(lines[1].split()[0], "TARGET_FWHM.txt")))
+        a = np.loadtxt(os.path.join(lines[1].split()[0], "ssp_a.spec"))
+        self.assertAlmostEqual(self._fwhm_of_line(a[1950:2050, 0], a[1950:2050, 1] - 1.0), 5.0, delta=0.05)
+
+    def test_off_by_default(self):
+        from starlight_runner.runner import StarlightConfig, generate_grid_files
+        spec = self._make_base_and_spectrum()
+        cfg = StarlightConfig(base_dir="bases", base_file="Base.test", obs_dir="spectra", out_dir="out", procs=1)
+        grid = generate_grid_files([spec], cfg)[0]
+        self.assertEqual(open(grid).read().splitlines()[1].split()[0], "bases/")
 
 
 class TestStellarNormLight(unittest.TestCase):

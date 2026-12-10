@@ -15,7 +15,7 @@ A modern, high-performance workflow suite and graphical interface for the **STAR
 * **Complete 4-Step Scientific Pipeline:**
   1. **Preprocessing & Telluric Cutting:** Galactic dereddening, rest-frame transformation, uniform linear rebinning ($\Delta\lambda$), and interactive telluric / boundary trimming.
   2. **Interactive Spectral Masking (CreateMasks Mode):** Full-screen interactive masking studio with 2-point point-and-click masking, weight controls ($0.0$ for excluded regions, $2.0$ for key features), and optical/NIR presets.
-  3. **Multi-core Grid Generation & Parallel Execution:** Automated batch grid generation (`grid_*.inp`), base library validation, and multi-process STARLIGHT execution with live diagnostics console and progress tracking.
+  3. **Multi-core Grid Generation & Parallel Execution:** Automated batch grid generation (`grid_*.inp`), base library validation, optional **resolution homogenization** of data and base, and multi-process STARLIGHT execution with live diagnostics console and progress tracking.
   4. **PyLight Results & Stellar Population Explorer:** Multi-panel visualization of best-fit synthetic spectra, residuals ($O - S$), age/metallicity population decompositions ($\Sigma x_j$, $\Sigma \mu_j$), and AGN feature analysis; **Batch Files** exports the PyLight table (one CSV) and the figures of every `.out` in a folder at once.
 * **Extinction Laws:** Cardelli, Clayton, & Mathis (1989), Calzetti et al. (2000), Fitzpatrick (1999), Seaton (1979), and Gordon et al. (2024 SMC).
 * **Self-Contained & Production-Ready:** Fully modular architecture with both an interactive GUI and a scriptable Python API.
@@ -157,7 +157,8 @@ python -m starlight_runner
    - Choose observed spectra directory (e.g. `testfiles/`), mask directory, `.config` file (`starlight_stuff/StCv04.C99.config`), base library directory, and base file (`starlight_stuff/BasesXSLKrupaPCRR`).
 2. **Batch Grid Generation:** Automatically matches all spectrum files against corresponding masks and creates `grid_*.inp` files.
 3. **Base Library Verification:** Validates that all SSP FITS/text files referenced in the base file exist before launching (downloaded or generated SSP base models).
-4. **Parallel Execution:**
+4. **Resolution Homogenization (optional, *3. Resolution Homogenization*):** brings the spectra and the base to a common spectral resolution before the fit (see below).
+5. **Parallel Execution:**
    - Multi-process worker pool utilizing all available CPU cores.
    - Real-time log console streaming STARLIGHT output per grid.
    - Progress bar with cancel/stop capabilities.
@@ -215,6 +216,43 @@ python -m starlight_runner
    ```
 
 ---
+
+### 🔭 Resolution homogenization (data ↔ base)
+
+When the spectra and the SSP base have different spectral resolutions (e.g. data at
+R ≈ 1500 against a 3 Å base, or MUSE data against MILES), tick **Bring data and base to a
+common resolution** in **Step ③ → 3. Resolution Homogenization** and give:
+
+- **Data:** the resolution of the spectra as they reach STARLIGHT (after any Step ① downgrade;
+  **Use Step 1 target** copies it), as FWHM (Å), σ (km/s), σ (Å) or R = λ/Δλ;
+- **Base:** the resolution of the base (e.g. BC03 ≈ 3 Å, MILES 2.51 Å);
+- **Common:** `max(data, base) at each λ` (default) — where the data are broader the base
+  follows them, where they are sharper they are degraded to the base, so neither side is
+  degraded more than needed (e.g. a spectrum better in the blue than in the red gives a base
+  that is also better in the blue); or a constant FWHM (the broadest in the fit window, or a
+  value you choose).
+
+Each value is a number or a text file with two columns (wavelength in Å, value),
+interpolated onto any grid. Resolutions are taken in the rest frame of the spectra that
+STARLIGHT fits (an observed-frame FWHM is divided by 1 + z).
+
+When the grids are written (*Generate Grid Files* / *Run STARLIGHT*), the sharper side is
+convolved with a Gaussian of σ² = (FWHM²_common − FWHM²)/(8 ln 2), pixel by pixel:
+
+- the base → a cached copy next to the bases folder, `<bases dir>_slr_<base file>_FWHM<base>to<common>`
+  (constant) or `..._LSF<hash>` (λ-dependent, with the curve in `TARGET_FWHM.txt`), reused by every
+  later run with the same settings; AGN components (`agn_fc_*`, `agn_bb_*`) are copied unchanged;
+- the spectra → `starlight_input/homogenized/` (flux and error; the flag column is kept);
+
+and the grids point to them. The console reports the data, base and common FWHM in the fit
+window. It also works with Monte Carlo errors and in run scripts:
+
+```python
+runner.set_resolution(homogenize=True, data={"R": 1500}, base={"FWHM": 3.0},
+                      target=None)          # None = max(data, base) at each λ; "auto"; or a FWHM (Å)
+```
+
+The same method is used by [urutau](https://github.com/ndmallmann/urutau) (v2.0.1) for data cubes.
 
 ### 🎲 Monte Carlo uncertainties
 
@@ -315,6 +353,7 @@ runner.set_paths(starlight_exe="StarlightChains_v04RR_25klines_1000Base.exe",
 runner.set_synthesis(fit_range=(3700, 6900), norm_window=(4010, 4060),   # norm = S/N window
                      kinematics="FIT", error_spectrum=False)
 runner.set_monte_carlo(enabled=False)
+runner.set_resolution(homogenize=False)                # common resolution of data and base (see above)
 runner.set_pylight(galaxy_distance=0.0, table="pylight_props.csv")
 runner.execute()          # update_config_norm=True rewrites the .config if its window differs
 ```
@@ -375,6 +414,7 @@ starlight-runner/
     ├── runner.py                                 # Grid generator & multi-core worker manager
     ├── parser.py                                 # StarlightOutput parser & DataFrame exporter
     ├── pylight_reader.py                         # PyLight output reader for parameters & populations
+    ├── resolution.py                             # Resolution homogenization of data and base
     ├── montecarlo.py                             # Monte Carlo realizations, mean ± std of all properties  
     ├── fit_plot.py                               # Step 4 figure of a fit (GUI and batch export)
     ├── batch.py                                  # PyLight table & figures of many .out at once

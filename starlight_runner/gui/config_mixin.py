@@ -74,6 +74,8 @@ class ConfigMixin:
             # files open in the GUI, reopened when the config / script is loaded
             "loaded_files": self._loaded_files(),
                 }
+        if hasattr(self, '_homog_state'):
+            state.update(self._homog_state())
         return state
 
     def _on_save_config_state(self):
@@ -143,6 +145,8 @@ class ConfigMixin:
         if "mc_dir" in state: self.txt_mc_dir.setText(state["mc_dir"])
         if "mc_keep_spectra" in state: self.chk_mc_keep.setChecked(bool(state["mc_keep_spectra"]))
         if "mc_enabled" in state: self.chk_mc.setChecked(bool(state["mc_enabled"]))
+        if hasattr(self, '_apply_homog_state'):
+            self._apply_homog_state(state)
         
         if hasattr(self, 'chk_downgrade_res') and "downgrade_res_enabled" in state:
             self.chk_downgrade_res.setChecked(bool(state["downgrade_res_enabled"]))

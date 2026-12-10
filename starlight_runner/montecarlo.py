@@ -163,9 +163,12 @@ def generate_mc_grids(mc_specs, config, mask_file=None, grid_dir=".", grid_prefi
     if grid_prefix is None:
         base = re.sub(rf"{MC_TAG}\d+$", "", os.path.splitext(os.path.basename(mc_specs[0]))[0])
         grid_prefix = f"mc_grid_{base}_"  # not matched by the normal grid_*.inp glob
+    # converted / homogenized copies (if any) stay in the MC spectra folder,
+    # so cleanup_mc_spectra() removes them too
     return generate_grid_files(
         mc_specs, config, output_dir=grid_dir,
-        output_grid_prefix=grid_prefix, default_mask_file=mask_file
+        output_grid_prefix=grid_prefix, default_mask_file=mask_file,
+        converted_dir=os.path.dirname(mc_specs[0]) or "."
     )
 
 

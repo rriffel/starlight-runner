@@ -98,6 +98,13 @@ class StarlightConfig:
         self.is_flag_available = kwargs.get("is_flag_available", 0)
         self.procs = kwargs.get("procs", max(1, multiprocessing.cpu_count() - 1))
         self.data_ext = kwargs.get("data_ext", ".spec")
+        # Resolution homogenization data <-> base (see resolution.py): resolution
+        # specs such as {"FWHM": 3.0}, {"R": 2000}, {"sigma_kms": 60} or {"FWHM": "file.txt"};
+        # target None/"max" = FWHM(lambda) = max(data, base), "auto" or a FWHM (A)
+        self.homogenize_resolution = kwargs.get("homogenize_resolution", False)
+        self.data_resolution = kwargs.get("data_resolution", None)
+        self.base_resolution = kwargs.get("base_resolution", None)
+        self.target_resolution = kwargs.get("target_resolution", None)
 
     def to_dict(self):
         return vars(self).copy()
@@ -228,7 +235,7 @@ def _grid_file_token(path):
 
 
 def generate_grid_files(spec_files, config, output_dir=".", output_grid_prefix="grid_", default_mask_file=None,
-                        converted_dir=DEFAULT_CONVERTED_DIR):
+                        converted_dir=DEFAULT_CONVERTED_DIR, log=None):
 
     """
     Generate STARLIGHT grid input files (e.g. grid_1.inp, grid_2.inp, ...)
@@ -242,6 +249,11 @@ def generate_grid_files(spec_files, config, output_dir=".", output_grid_prefix="
     Spectra STARLIGHT cannot read directly (CSV files, files with a column
     header) are converted to plain ASCII ``<name>.spec`` files in
     ``converted_dir``, which then becomes the grid's obs_dir.
+
+    With ``config.homogenize_resolution`` the spectra and the base are first
+    brought to a common spectral resolution (resolution.homogenize): the grids
+    then point to the convolved spectra (``<converted_dir>/homogenized/``) and
+    to the degraded copy of the base. ``log(text)`` receives its summary.
     
     Returns:
         list of generated grid file paths.
@@ -255,6 +267,13 @@ def generate_grid_files(spec_files, config, output_dir=".", output_grid_prefix="
     spec_files, conv_dir = prepare_spectra_for_starlight(
         spec_files, converted_dir, require_error=bool(int(config.is_err_available))
     )
+    base_dir = config.base_dir
+    if getattr(config, "homogenize_resolution", False):
+        from .resolution import homogenize, HOMOGENIZED_DIR
+        hom = homogenize(spec_files, config, os.path.join(converted_dir, HOMOGENIZED_DIR), log=log)
+        spec_files, base_dir = hom["spec_files"], hom["base_dir"]
+        if hom["obs_dir"]:
+            conv_dir = hom["obs_dir"]
     sorted_files = sorted(spec_files, key=natural_sort_key)
     n_files = len(sorted_files)
 
@@ -265,7 +284,7 @@ def generate_grid_files(spec_files, config, output_dir=".", output_grid_prefix="
     generated_grids = []
     start_idx = 0
 
-    b_dir = _to_rel_dir(config.base_dir)
+    b_dir = _to_rel_dir(base_dir)
     o_dir = _to_rel_dir(conv_dir if conv_dir else config.obs_dir)
     m_dir = _to_rel_dir(config.mask_dir)
     s_dir = _to_rel_dir(config.out_dir)
