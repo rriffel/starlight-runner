@@ -238,36 +238,56 @@ def kernel_matrix(wave, sigma, num_sigma=5.):
     wave[i]. Rows with sigma = 0 are the identity. Non-uniform grids are fine.
     """
     wave = np.asarray(wave, dtype=float)
-    sigma = np.broadcast_to(np.asarray(sigma, dtype=float), wave.shape)
-    all_widths = np.gradient(wave) if wave.size > 1 else np.ones_like(wave)
+    n = wave.size
+    sigma = np.array(np.broadcast_to(np.asarray(sigma, dtype=float), wave.shape))
+    all_widths = np.gradient(wave) if n > 1 else np.ones_like(wave)
 
-    rows, cols, vals = [], [], []
-    for i, (w0, s) in enumerate(zip(wave, sigma)):
-        if s <= 0.:
-            rows.append(i)
-            cols.append(i)
-            vals.append(1.)
-            continue
-        if 0 < i < wave.size - 1:
-            d_left, d_right = w0 - wave[i - 1], wave[i + 1] - w0
-            if s < SUBPIXEL_LIMIT * min(d_left, d_right):
-                # kernel narrower than a pixel: 3 points with exactly the variance s^2
-                a = s ** 2 / (d_left * (d_left + d_right))
-                b = s ** 2 / (d_right * (d_left + d_right))
-                rows.extend([i, i, i])
-                cols.extend([i - 1, i, i + 1])
-                vals.extend([a, 1. - a - b, b])
-                continue
-        lo = np.searchsorted(wave, w0 - num_sigma * s, side="left")
-        hi = np.searchsorted(wave, w0 + num_sigma * s, side="right")
-        idx = np.arange(lo, hi)
-        weights = np.exp(-0.5 * ((wave[idx] - w0) / s) ** 2) * all_widths[idx]
-        weights /= weights.sum()
-        rows.extend([i] * idx.size)
-        cols.extend(idx.tolist())
-        vals.extend(weights.tolist())
+    # Vectorized (no Python loop over pixels: bases have ~10^4-10^5 pixels per file).
+    ident = ~(sigma > 0.)
+    sub = np.zeros(n, dtype=bool)
+    if n > 2:
+        d_left = np.full(n, np.inf)
+        d_right = np.full(n, np.inf)
+        d_left[1:-1] = wave[1:-1] - wave[:-2]
+        d_right[1:-1] = wave[2:] - wave[1:-1]
+        sub[1:-1] = True
+        sub &= ~ident & (sigma < SUBPIXEL_LIMIT * np.minimum(d_left, d_right))
+    gauss = ~ident & ~sub
 
-    return sparse.csr_matrix((vals, (rows, cols)), shape=(wave.size, wave.size))
+    row_parts, col_parts, val_parts = [], [], []
+
+    i_id = np.flatnonzero(ident)
+    row_parts.append(i_id)
+    col_parts.append(i_id)
+    val_parts.append(np.ones(i_id.size))
+
+    # kernel narrower than a pixel: 3 points with exactly the variance s^2
+    i_sub = np.flatnonzero(sub)
+    if i_sub.size:
+        dl, dr, s2 = d_left[i_sub], d_right[i_sub], sigma[i_sub] ** 2
+        a = s2 / (dl * (dl + dr))
+        b = s2 / (dr * (dl + dr))
+        row_parts.append(np.repeat(i_sub, 3))
+        col_parts.append((i_sub[:, None] + np.array([-1, 0, 1])).ravel())
+        val_parts.append(np.column_stack([a, 1. - a - b, b]).ravel())
+
+    i_g = np.flatnonzero(gauss)
+    if i_g.size:
+        s = sigma[i_g]
+        lo = np.searchsorted(wave, wave[i_g] - num_sigma * s, side="left")
+        hi = np.searchsorted(wave, wave[i_g] + num_sigma * s, side="right")
+        counts = hi - lo
+        rows = np.repeat(i_g, counts)
+        starts = np.repeat(np.cumsum(counts) - counts, counts)
+        cols = np.repeat(lo, counts) + (np.arange(rows.size) - starts)
+        weights = np.exp(-0.5 * ((wave[cols] - wave[rows]) / sigma[rows]) ** 2) * all_widths[cols]
+        weights /= np.bincount(rows, weights=weights, minlength=n)[rows]
+        row_parts.append(rows)
+        col_parts.append(cols)
+        val_parts.append(weights)
+
+    return sparse.csr_matrix((np.concatenate(val_parts), (np.concatenate(row_parts), np.concatenate(col_parts))),
+                             shape=(n, n))
 
 
 # ----------------------------------------------------------------- common resolution

@@ -24,7 +24,47 @@ from ..montecarlo import (
     error_spectrum_problem
 )
 
+class _BackgroundCall(QThread):
+    """Runs fn(*args, log=<emit>, **kwargs) off the GUI thread; log lines arrive via a signal."""
+    log_message = pyqtSignal(str)
+
+    def __init__(self, fn, args, kwargs):
+        super().__init__()
+        self.fn, self.args, self.kwargs = fn, args, kwargs
+        self.result, self.error = None, None
+
+    def run(self):
+        try:
+            self.result = self.fn(*self.args, log=self.log_message.emit, **self.kwargs)
+        except Exception as e:  # re-raised in the GUI thread
+            self.error = e
+
+
 class GridMixin:
+    def _run_in_background(self, fn, *args, **kwargs):
+        """
+        Call fn(*args, log=..., **kwargs) in a worker thread and wait for it
+        while the GUI keeps responding (long work such as convolving the base
+        for resolution homogenization would otherwise freeze the window).
+        Returns fn's result or re-raises its exception.
+        """
+        worker = _BackgroundCall(fn, args, kwargs)
+        worker.log_message.connect(self.txt_log.append)
+        loop = QEventLoop()
+        worker.finished.connect(loop.quit)
+        self.setEnabled(False)  # no re-entry (e.g. a second click) while it runs
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            worker.start()
+            loop.exec_()
+            worker.wait()
+        finally:
+            QApplication.restoreOverrideCursor()
+            self.setEnabled(True)
+        if worker.error is not None:
+            raise worker.error
+        return worker.result
+
     def _create_step3_runner(self):
         page = QWidget()
         layout = QHBoxLayout(page)
@@ -893,13 +933,9 @@ class GridMixin:
                 if cfg.data_resolution is None or cfg.base_resolution is None:
                     raise ValueError("Resolution homogenization is on: give the data and the base resolution "
                                      "(Step 3, '3. Resolution Homogenization').")
-                QApplication.setOverrideCursor(Qt.WaitCursor)
-            try:
-                grids = generate_grid_files(spec_files, cfg, default_mask_file=std_mask,
-                                            log=self.txt_log.append)
-            finally:
-                if cfg.homogenize_resolution:
-                    QApplication.restoreOverrideCursor()
+                self.txt_log.append("⏳ Bringing data and base to a common resolution (the first time the "
+                                    "base is convolved, this may take a while)...")
+            grids = self._run_in_background(generate_grid_files, spec_files, cfg, default_mask_file=std_mask)
             if std_mask:
                 self.txt_log.append(f"🎭 Standard mask for all spectra: {std_mask}")
             n_conv = sum(needs_conversion(f) for f in spec_files)
@@ -1058,7 +1094,8 @@ class GridMixin:
         grids = []
         try:
             for spec in spec_files:
-                job = prepare_monte_carlo(spec, cfg, n, mask_file=masks[spec], mc_dir=mc_dir)
+                job = self._run_in_background(
+                    lambda log, spec=spec: prepare_monte_carlo(spec, cfg, n, mask_file=masks[spec], mc_dir=mc_dir))
                 self._mc_jobs.append(job)
                 grids += job['grids']
                 self.txt_log.append(
