@@ -505,6 +505,36 @@ class TestResolutionHomogenization(unittest.TestCase):
         self.assertEqual(open(grid).read().splitlines()[1].split()[0], "bases/")
 
 
+class TestStarlightPathLimit(unittest.TestCase):
+    """STARLIGHT cuts <base_dir><file> at 100 characters: the grid must stay under it."""
+
+    def setUp(self):
+        import tempfile
+        self.tmp = tempfile.mkdtemp()
+        self.old = os.getcwd()
+
+    def tearDown(self):
+        os.chdir(self.old)
+        import shutil
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_fit_base_dir(self):
+        from starlight_runner.runner import _fit_base_dir, STARLIGHT_PATH_MAX
+        bases = os.path.join(self.tmp, "b" * 40, "NewBasesDirRR_slr_XSLKroupaOld_LSF3db8a0f02e")
+        os.makedirs(bases)
+        run = os.path.join(self.tmp, "r" * 60)
+        os.makedirs(run)
+        os.chdir(run)
+        names = ["XSL_SSP_logT8.8_MH-2.2_Kroupa_PC.spec"]
+        short = _fit_base_dir("bases_ok/", names, "starlight_input")
+        self.assertEqual(short, "bases_ok/")  # fits: unchanged
+        d = _fit_base_dir(bases, names, "starlight_input")
+        self.assertLessEqual(len(d) + len(names[0]), STARLIGHT_PATH_MAX)
+        self.assertTrue(d.startswith("starlight_input/bases_"))  # '..' path still too long: link
+        self.assertEqual(os.path.realpath(d), os.path.realpath(bases))
+        self.assertEqual(_fit_base_dir(bases, names, "starlight_input"), d)  # link reused
+
+
 class TestStellarNormLight(unittest.TestCase):
     """Light-weighted <log t> and <Z>: total light (default) vs stellar light only."""
 

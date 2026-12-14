@@ -119,6 +119,59 @@ def natural_sort_key(s):
     return [int(text) if text.isdigit() else text.lower() for text in re.split(r'(\d+)', str(s))]
 
 
+# STARLIGHT keeps <dir> + <file name> in a CHARACTER*100 and silently cuts
+# longer paths ("Cannot open file '<path cut at 100 chars>'").
+STARLIGHT_PATH_MAX = 100
+
+
+def _base_names(base_file):
+    """File names in a STARLIGHT base list ([] if it cannot be read)."""
+    try:
+        from .resolution import read_base_list
+        return read_base_list(base_file)
+    except Exception:
+        return []
+
+
+def _fit_base_dir(base_dir, names, link_dir, log=None):
+    """
+    base_dir as written in the grid, short enough that base_dir + the longest
+    base file name fits in STARLIGHT_PATH_MAX: the usual form if it fits,
+    otherwise the shorter relative path (with '..'), otherwise a short
+    symbolic link in ``link_dir`` pointing to the base folder.
+    """
+    usual = _to_rel_dir(base_dir)
+    longest = max((len(n) for n in names), default=0)
+    if not names or len(usual) + longest <= STARLIGHT_PATH_MAX:
+        return usual
+
+    cands = [usual]
+    try:
+        cands.append(os.path.join(os.path.relpath(base_dir, "."), ""))
+    except ValueError:  # other drive (Windows)
+        pass
+    best = min(cands, key=len)
+    if len(best) + longest <= STARLIGHT_PATH_MAX:
+        return best
+
+    import hashlib
+    target = os.path.abspath(base_dir)
+    link = os.path.join(link_dir, "bases_" + hashlib.sha1(target.encode()).hexdigest()[:8])
+    os.makedirs(link_dir, exist_ok=True)
+    if os.path.islink(link) and os.path.realpath(link) != os.path.realpath(target):
+        os.remove(link)
+    if not os.path.lexists(link):
+        os.symlink(target, link, target_is_directory=True)
+    short = _to_rel_dir(link)
+    if len(short) + longest > STARLIGHT_PATH_MAX:
+        raise ValueError(f"Base path too long for STARLIGHT ({STARLIGHT_PATH_MAX} characters for folder + file "
+                         f"name): {best} + {longest}-character names. Use a shorter folder.")
+    if log:
+        log(f"   🔗 base folder + file names exceed STARLIGHT's {STARLIGHT_PATH_MAX} characters: the grids use "
+            f"the link {short} → {target}/")
+    return short
+
+
 def _to_rel_dir(d):
     if not d or d.strip() in (".", "./"):
         return "./"
@@ -283,8 +336,9 @@ def generate_grid_files(spec_files, config, output_dir=".", output_grid_prefix="
     
     generated_grids = []
     start_idx = 0
+    too_long = []
 
-    b_dir = _to_rel_dir(base_dir)
+    b_dir = _fit_base_dir(base_dir, _base_names(config.base_file), converted_dir, log)
     o_dir = _to_rel_dir(conv_dir if conv_dir else config.obs_dir)
     m_dir = _to_rel_dir(config.mask_dir)
     s_dir = _to_rel_dir(config.out_dir)
@@ -342,9 +396,16 @@ def generate_grid_files(spec_files, config, output_dir=".", output_grid_prefix="
                     f"{config.velocity_disp:.1f} {out_name}\n"
                 )
                 f.write(line)
+                for d, n in ((o_dir, spec_name), (m_dir, mask_name), (s_dir, out_name)):
+                    if len(d) + len(n) > STARLIGHT_PATH_MAX:
+                        too_long.append(d + n)
 
         generated_grids.append(grid_filepath)
 
+    if too_long and log:
+        log(f"⚠️ {len(too_long)} path(s) longer than STARLIGHT's {STARLIGHT_PATH_MAX} characters (folder + file "
+            f"name): STARLIGHT will cut them and fail to open the file. Use shorter folders/names. "
+            f"E.g. {too_long[0]}")
     return generated_grids
 
 
